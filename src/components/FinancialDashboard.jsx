@@ -1,286 +1,284 @@
 import React, { useState, useEffect } from 'react';
-import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LineChart, Line } from 'recharts';
+import {
+  PieChart, Pie, Cell, BarChart, Bar, LineChart, Line,
+  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
+} from 'recharts';
+
+const COLORS = ['#2563eb', '#dc2626', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#d946ef', '#ca8a04', '#94a3b8'];
+const TOP_CATEGORIES = 8;
+
+const TABS = [
+  { id: 'overview', label: 'Budget' },
+  { id: 'historical', label: 'Trends' },
+  { id: 'inflation', label: 'Inflation' },
+  { id: 'jobs', label: 'Jobs' },
+];
+
+const card = { background: 'white', borderRadius: '12px', padding: '24px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)' };
+const heading = { fontSize: '28px', fontWeight: '700', marginBottom: '20px' };
+const note = { fontSize: '13px', color: '#666', lineHeight: 1.5 };
+
+const billions = (value) =>
+  `${value < 0 ? '-' : ''}$${Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}B`;
+const millionsOfPeople = (value) => `${(value / 1e6).toFixed(1)}M`;
+const monthLabel = (date, month = 'short') =>
+  new Date(`${date.slice(0, 7)}-01T00:00:00Z`).toLocaleDateString('en-US', { month, year: 'numeric', timeZone: 'UTC' });
+
+// Loads one endpoint. Each tab depends only on its own data, so one outage doesn't break the rest.
+const useApi = (path) => {
+  const [state, setState] = useState({ loading: true, result: null, error: null });
+  useEffect(() => {
+    let active = true;
+    fetch(path)
+      .then((response) => response.json())
+      .then((result) => {
+        if (!result.success) throw new Error(result.error);
+        if (active) setState({ loading: false, result, error: null });
+      })
+      .catch((error) => {
+        console.error(`${path}:`, error);
+        if (active) setState({ loading: false, result: null, error });
+      });
+    return () => { active = false; };
+  }, [path]);
+  return state;
+};
+
+const Status = ({ loading }) => (
+  <div style={{ ...card, textAlign: 'center', padding: '40px', color: '#666' }}>
+    {loading ? 'Loading live data...' : 'Live data is unavailable right now. Please try again in a few minutes.'}
+  </div>
+);
+
+const Stat = ({ label, value, color }) => (
+  <div style={{ ...card, borderLeft: `4px solid ${color}` }}>
+    <div style={{ fontSize: '13px', color: '#666', marginBottom: '8px' }}>{label}</div>
+    <div style={{ fontSize: '28px', fontWeight: '700', color }}>{value}</div>
+  </div>
+);
+
+const SpendingChart = ({ categories }) => {
+  // A pie can't show negative amounts, so offsetting receipts are listed separately.
+  const positive = categories.filter((c) => c.value > 0);
+  const negative = categories.filter((c) => c.value < 0);
+  const slices = positive.slice(0, TOP_CATEGORIES);
+  const rest = positive.slice(TOP_CATEGORIES);
+  if (rest.length > 0) {
+    slices.push({ name: 'All other categories', value: rest.reduce((sum, c) => sum + c.value, 0) });
+  }
+  const total = positive.reduce((sum, c) => sum + c.value, 0);
+
+  return (
+    <>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '24px', alignItems: 'center' }}>
+        <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+          <ResponsiveContainer width="100%" height={340}>
+            <PieChart>
+              <Pie data={slices} dataKey="value" nameKey="name" outerRadius="90%" isAnimationActive={false}>
+                {slices.map((slice, index) => <Cell key={slice.name} fill={COLORS[index]} />)}
+              </Pie>
+              <Tooltip formatter={billions} />
+            </PieChart>
+          </ResponsiveContainer>
+        </div>
+        <ul style={{ flex: '1 1 320px', listStyle: 'none', margin: 0, padding: 0, fontSize: '14px' }}>
+          {slices.map((slice, index) => (
+            <li key={slice.name} style={{ display: 'flex', gap: '10px', alignItems: 'center', padding: '7px 0', borderBottom: '1px solid #f0f0f0' }}>
+              <span style={{ width: '12px', height: '12px', borderRadius: '3px', flexShrink: 0, background: COLORS[index] }} />
+              <span style={{ flex: 1 }}>{slice.name}</span>
+              <strong>{billions(slice.value)}</strong>
+              <span style={{ color: '#666', width: '44px', textAlign: 'right' }}>{((slice.value / total) * 100).toFixed(1)}%</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {negative.length > 0 && (
+        <p style={{ ...note, marginBottom: 0 }}>
+          Not in the chart, because they reduced spending: {negative.map((c) => `${c.name} (${billions(c.value)})`).join('; ')}.
+        </p>
+      )}
+    </>
+  );
+};
 
 const FinancialDashboard = () => {
   const [currentPage, setCurrentPage] = useState('overview');
-  const [selectedYear, setSelectedYear] = useState(null);
-  const [historicalData, setHistoricalData] = useState(null);
-  const [spendingByYear, setSpendingByYear] = useState({});
-  const [inflationData, setInflationData] = useState(null);
-  const [jobsData, setJobsData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [dataSource, setDataSource] = useState('loading...');
-  const [availableYears, setAvailableYears] = useState([]);
+  const [chosenYear, setChosenYear] = useState(null);
+  const budget = useApi('/api/treasury');
+  const spending = useApi('/api/spending');
+  const economy = useApi('/api/economy');
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
-        
-        const baseUrl = process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3001';
+  const years = Object.values(budget.result?.data || {}).sort((a, b) => b.year - a.year);
+  const current = years.find((y) => y.year === chosenYear) || years[0];
+  const currentSpending = current && spending.result?.data[current.year];
+  const trends = [...years].reverse().map((y) => ({ ...y, label: y.complete ? `${y.year}` : `${y.year} YTD` }));
 
-        const [budgetRes, spendingRes] = await Promise.all([
-          fetch(`${baseUrl}/api/treasury`),
-          fetch(`${baseUrl}/api/spending`)
-        ]);
+  const inflation = economy.result?.inflation;
+  const latestInflation = inflation && [...inflation].reverse().find((p) => p.rate !== null);
+  const jobs = economy.result?.jobs;
 
-        const budgetData = await budgetRes.json();
-        const spendingData = await spendingRes.json();
-
-        if (!budgetData.success) {
-          throw new Error('Failed to fetch budget data');
-        }
-
-        if (budgetData.data) {
-          setDataSource('Treasury Fiscal Data API ✓');
-
-          const historicalArray = [];
-          const years = [];
-          
-          for (const year in budgetData.data) {
-            historicalArray.push({
-              year: parseInt(year),
-              revenue: parseFloat(budgetData.data[year].revenue),
-              deficit: parseFloat(budgetData.data[year].deficit),
-              spent: parseFloat(budgetData.data[year].spent)
-            });
-            years.push(parseInt(year));
-          }
-
-          historicalArray.sort((a, b) => b.year - a.year);
-          years.sort((a, b) => b - a);
-
-          setAvailableYears(years);
-          setHistoricalData(historicalArray);
-          
-          if (years.length > 0) {
-            setSelectedYear(years[0]);
-          }
-        }
-
-        if (spendingData && spendingData.success && spendingData.data) {
-          setSpendingByYear(spendingData.data);
-        }
-
-      } catch (error) {
-        console.error('❌ Error:', error);
-        setDataSource('ERROR');
-      } finally {
-        setInflationData([
-          { month: 'Jan', rate: 3.4 },
-          { month: 'Feb', rate: 3.5 },
-          { month: 'Mar', rate: 3.5 },
-          { month: 'Apr', rate: 3.3 },
-          { month: 'May', rate: 3.4 },
-          { month: 'Jun', rate: 3.0 },
-          { month: 'Jul', rate: 2.9 },
-          { month: 'Aug', rate: 2.8 },
-          { month: 'Sep', rate: 2.5 },
-          { month: 'Oct', rate: 2.6 },
-          { month: 'Nov', rate: 3.1 },
-          { month: 'Dec', rate: 3.4 }
-        ]);
-        setJobsData({
-          establishment: {
-            totalGain: 256000,
-            unemploymentRate: 3.9,
-            avgHourlyWage: 34.91
-          },
-          household: {
-            employed: 161800000,
-            unemployed: 6600000,
-            employmentPopulationRatio: 60.2
-          }
-        });
-        setLoading(false);
-      }
-    };
-
-    fetchData();
-  }, []);
-
-  const COLORS = ['#2563eb', '#dc2626', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#d946ef', '#ca8a04'];
-
-  const currentYearData = historicalData && selectedYear ? 
-    historicalData.find(d => d.year === selectedYear) 
-    : null;
-
-  const currentYearSpending = spendingByYear[selectedYear] || [];
+  const source = currentPage === 'inflation' || currentPage === 'jobs'
+    ? 'U.S. Bureau of Labor Statistics'
+    : 'U.S. Treasury Fiscal Data';
 
   return (
     <div style={{ background: '#f8f9fa', minHeight: '100vh', fontFamily: 'sans-serif' }}>
       <div style={{ background: 'white', borderBottom: '1px solid #e5e7eb', padding: '20px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
-        <div style={{ maxWidth: '1200px', margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-            <h1 style={{ margin: 0, fontSize: '24px', fontWeight: '700' }}>USFinance.io 💰</h1>
-            <div style={{ fontSize: '11px', color: '#999', padding: '4px 8px', background: '#f0f0f0', borderRadius: '4px' }}>
-              {dataSource}
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: '10px' }}>
-            {[
-              { id: 'overview', label: 'Budget' },
-              { id: 'historical', label: 'Trends' },
-              { id: 'inflation', label: 'Inflation' },
-              { id: 'jobs', label: 'Jobs' }
-            ].map(nav => (
+        <div style={{ maxWidth: '1200px', margin: '0 auto', display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'space-between', alignItems: 'center' }}>
+          <h1 style={{ margin: 0, fontSize: '24px', fontWeight: '700' }}>USFinance.io 💰</h1>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+            {TABS.map((tab) => (
               <button
-                key={nav.id}
-                onClick={() => setCurrentPage(nav.id)}
+                key={tab.id}
+                onClick={() => setCurrentPage(tab.id)}
                 style={{
-                  padding: '10px 16px',
-                  border: 'none',
-                  background: currentPage === nav.id ? '#2563eb' : 'transparent',
-                  color: currentPage === nav.id ? 'white' : '#666',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontSize: '14px',
-                  fontWeight: '500'
+                  padding: '10px 16px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '14px', fontWeight: '500',
+                  background: currentPage === tab.id ? '#2563eb' : 'transparent',
+                  color: currentPage === tab.id ? 'white' : '#666',
                 }}
               >
-                {nav.label}
+                {tab.label}
               </button>
             ))}
           </div>
         </div>
       </div>
 
-      <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '40px 20px' }}>
-        {loading && <div style={{ textAlign: 'center', padding: '40px', color: '#666' }}>Loading data...</div>}
-
-        {!loading && (
+      <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '32px 16px' }}>
+        {currentPage === 'overview' && (
           <>
-            {currentPage === 'overview' && currentYearData && (
-              <div>
-                <h2 style={{ fontSize: '28px', fontWeight: '700', marginBottom: '20px' }}>Federal Budget Analysis</h2>
-                
-                <div style={{ marginBottom: '30px', display: 'flex', gap: '20px', alignItems: 'center' }}>
-                  <label style={{ fontSize: '16px', fontWeight: '500' }}>Select Year:</label>
-                  <select 
-                    value={selectedYear} 
-                    onChange={(e) => setSelectedYear(Number(e.target.value))}
-                    style={{
-                      padding: '10px 15px',
-                      fontSize: '14px',
-                      borderRadius: '6px',
-                      border: '1px solid #ddd',
-                      cursor: 'pointer',
-                      background: 'white'
-                    }}
+            <h2 style={heading}>Federal Budget Analysis</h2>
+            {!current ? <Status loading={budget.loading} /> : (
+              <>
+                <div style={{ marginBottom: '24px', display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>
+                  <label htmlFor="year" style={{ fontSize: '16px', fontWeight: '500' }}>Fiscal year:</label>
+                  <select
+                    id="year"
+                    value={current.year}
+                    onChange={(e) => setChosenYear(Number(e.target.value))}
+                    style={{ padding: '10px 15px', fontSize: '16px', borderRadius: '6px', border: '1px solid #ddd', background: 'white' }}
                   >
-                    {availableYears.map(year => (
-                      <option key={year} value={year}>{year}</option>
+                    {years.map((y) => (
+                      <option key={y.year} value={y.year}>{y.year}{y.complete ? '' : ' (year to date)'}</option>
                     ))}
                   </select>
+                  <span style={note}>
+                    {current.complete
+                      ? `Full year: October ${current.year - 1} to September ${current.year}`
+                      : `Year to date: October ${current.year - 1} to ${monthLabel(current.through, 'long')}`}
+                  </span>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '20px', marginBottom: '30px' }}>
-                  <div style={{ background: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)', borderLeft: '4px solid #16a34a' }}>
-                    <div style={{ fontSize: '13px', color: '#666', marginBottom: '8px' }}>Budget (Tax Revenue)</div>
-                    <div style={{ fontSize: '28px', fontWeight: '700', color: '#16a34a' }}>
-                      ${currentYearData.revenue.toFixed(2)}B
-                    </div>
-                  </div>
-                  
-                  <div style={{ background: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)', borderLeft: '4px solid #dc2626' }}>
-                    <div style={{ fontSize: '13px', color: '#666', marginBottom: '8px' }}>Deficit (Overspending)</div>
-                    <div style={{ fontSize: '28px', fontWeight: '700', color: '#dc2626' }}>
-                      ${currentYearData.deficit.toFixed(2)}B
-                    </div>
-                  </div>
-
-                  <div style={{ background: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)', borderLeft: '4px solid #2563eb' }}>
-                    <div style={{ fontSize: '13px', color: '#666', marginBottom: '8px' }}>Total Spent</div>
-                    <div style={{ fontSize: '28px', fontWeight: '700', color: '#2563eb' }}>
-                      ${currentYearData.spent.toFixed(2)}B
-                    </div>
-                  </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '20px', marginBottom: '24px' }}>
+                  <Stat label="Budget (Tax Revenue)" value={billions(current.revenue)} color="#16a34a" />
+                  <Stat
+                    label={current.deficit >= 0 ? 'Deficit (Overspending)' : 'Surplus'}
+                    value={billions(Math.abs(current.deficit))}
+                    color={current.deficit >= 0 ? '#dc2626' : '#16a34a'}
+                  />
+                  <Stat label="Total Spent" value={billions(current.spent)} color="#2563eb" />
                 </div>
 
-                <div style={{ background: 'white', borderRadius: '12px', padding: '30px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)' }}>
-                  <h3 style={{ marginTop: 0, marginBottom: '20px' }}>Spending Distribution by Agency ({selectedYear})</h3>
-                  {currentYearSpending && currentYearSpending.length > 0 ? (
-                    <ResponsiveContainer width="100%" height={400}>
-                      <PieChart key={selectedYear}>
-                        <Pie data={currentYearSpending} cx="50%" cy="50%" labelLine={false} label={({ name, value }) => `${name}\n$${value}B`} outerRadius={100} fill="#8884d8" dataKey="value">
-                          {currentYearSpending.map((entry, index) => (
-                            <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                          ))}
-                        </Pie>
-                        <Tooltip formatter={(value) => `$${value}B`} />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  ) : (
-                    <div style={{ textAlign: 'center', padding: '40px', color: '#999' }}>
-                      Loading agency spending data...
-                    </div>
-                  )}
+                <div style={card}>
+                  <h3 style={{ marginTop: 0 }}>Spending Distribution by Category ({current.year})</h3>
+                  {currentSpending ? (
+                    <>
+                      {currentSpending.through !== current.through && (
+                        <p style={note}>Categories are available through {monthLabel(currentSpending.through, 'long')}.</p>
+                      )}
+                      <SpendingChart categories={currentSpending.categories} />
+                    </>
+                  ) : <Status loading={spending.loading} />}
                 </div>
+              </>
+            )}
+          </>
+        )}
+
+        {currentPage === 'historical' && (
+          <>
+            <h2 style={heading}>Spending & Deficit Trends</h2>
+            {!current ? <Status loading={budget.loading} /> : (
+              <div style={card}>
+                <ResponsiveContainer width="100%" height={400}>
+                  <BarChart data={trends}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey="label" />
+                    <YAxis width={64} tickFormatter={(v) => `$${v / 1000}T`} />
+                    <Tooltip formatter={billions} />
+                    <Legend />
+                    <Bar dataKey="revenue" name="Budget (Revenue)" stackId="spent" fill="#16a34a" isAnimationActive={false} />
+                    <Bar dataKey="deficit" name="Deficit (Overspending)" stackId="spent" fill="#dc2626" isAnimationActive={false} />
+                  </BarChart>
+                </ResponsiveContainer>
+                <p style={{ ...note, marginBottom: 0 }}>
+                  By fiscal year. The full height of each bar is total spending. YTD = year to date.
+                </p>
               </div>
             )}
+          </>
+        )}
 
-            {currentPage === 'historical' && historicalData && (
-              <div>
-                <h2 style={{ fontSize: '28px', fontWeight: '700', marginBottom: '30px' }}>Spending & Deficit Trends</h2>
-                <div style={{ background: 'white', borderRadius: '12px', padding: '30px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)' }}>
-                  <ResponsiveContainer width="100%" height={400}>
-                    <BarChart data={historicalData}>
-                      <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="year" />
-                      <YAxis />
-                      <Tooltip formatter={(value) => `$${value.toFixed(2)}B`} />
-                      <Legend />
-                      <Bar dataKey="revenue" name="Budget (Revenue)" fill="#16a34a" />
-                      <Bar dataKey="deficit" name="Deficit (Overspending)" fill="#dc2626" />
-                    </BarChart>
-                  </ResponsiveContainer>
+        {currentPage === 'inflation' && (
+          <>
+            <h2 style={heading}>Inflation Rate Monitor</h2>
+            {!latestInflation ? <Status loading={economy.loading} /> : (
+              <>
+                <div style={{ maxWidth: '360px', marginBottom: '24px' }}>
+                  <Stat label={`Annual inflation, ${monthLabel(latestInflation.month)}`} value={`${latestInflation.rate.toFixed(1)}%`} color="#c2410c" />
                 </div>
-              </div>
-            )}
-
-            {currentPage === 'inflation' && inflationData && (
-              <div>
-                <h2 style={{ fontSize: '28px', fontWeight: '700', marginBottom: '30px' }}>Inflation Rate Monitor</h2>
-                <div style={{ background: 'white', borderRadius: '12px', padding: '30px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)' }}>
+                <div style={card}>
                   <ResponsiveContainer width="100%" height={400}>
-                    <LineChart data={inflationData}>
-                      <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="month" />
-                      <YAxis />
-                      <Tooltip />
-                      <Line type="monotone" dataKey="rate" stroke="#ea580c" strokeWidth={3} />
+                    <LineChart data={inflation}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis dataKey="month" tickFormatter={(m) => monthLabel(m)} minTickGap={24} />
+                      <YAxis width={48} tickFormatter={(v) => `${v}%`} />
+                      <Tooltip labelFormatter={(m) => monthLabel(m)} formatter={(v) => `${v.toFixed(1)}%`} />
+                      <Line type="linear" dataKey="rate" name="Inflation" stroke="#ea580c" strokeWidth={3} dot={{ r: 3 }} isAnimationActive={false} />
                     </LineChart>
                   </ResponsiveContainer>
+                  <p style={{ ...note, marginBottom: 0 }}>
+                    Consumer Price Index (CPI-U), change from the same month a year earlier.
+                    {inflation.some((p) => p.rate === null) && ' Gaps are months without published data to compare.'}
+                  </p>
                 </div>
-              </div>
+              </>
             )}
+          </>
+        )}
 
-            {currentPage === 'jobs' && jobsData && (
-              <div>
-                <h2 style={{ fontSize: '28px', fontWeight: '700', marginBottom: '30px' }}>Employment Reports</h2>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px' }}>
-                  <div style={{ background: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)' }}>
-                    <h3 style={{ marginTop: 0 }}>Establishment Survey</h3>
-                    <div style={{ marginBottom: '15px' }}>
-                      <div style={{ fontSize: '12px', color: '#666' }}>Job Gains</div>
-                      <div style={{ fontSize: '24px', fontWeight: '700', color: '#22c55e' }}>+256K</div>
-                    </div>
-                  </div>
-                  <div style={{ background: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)' }}>
-                    <h3 style={{ marginTop: 0 }}>Household Survey</h3>
-                    <div style={{ fontSize: '12px', color: '#666' }}>Employed</div>
-                    <div style={{ fontSize: '24px', fontWeight: '700', color: '#22c55e' }}>161.8M</div>
-                  </div>
+        {currentPage === 'jobs' && (
+          <>
+            <h2 style={heading}>Employment Reports</h2>
+            {!jobs ? <Status loading={economy.loading} /> : (
+              <>
+                <h3>Establishment Survey, {monthLabel(jobs.payrollMonth, 'long')}</h3>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '20px' }}>
+                  <Stat
+                    label="Change in jobs from prior month"
+                    value={jobs.payrollChange === null ? 'Not available' : `${jobs.payrollChange > 0 ? '+' : ''}${jobs.payrollChange.toLocaleString('en-US')}`}
+                    color={jobs.payrollChange < 0 ? '#dc2626' : '#16a34a'}
+                  />
+                  <Stat label="Total jobs" value={millionsOfPeople(jobs.totalPayrolls)} color="#2563eb" />
+                  <Stat label="Average hourly wage" value={`$${jobs.hourlyWage.toFixed(2)}`} color="#7c3aed" />
                 </div>
-              </div>
+                <h3 style={{ marginTop: '32px' }}>Household Survey, {monthLabel(jobs.householdMonth, 'long')}</h3>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '20px' }}>
+                  <Stat label="Unemployment rate" value={`${jobs.unemploymentRate.toFixed(1)}%`} color="#2563eb" />
+                  <Stat label="Employed" value={millionsOfPeople(jobs.employed)} color="#16a34a" />
+                  <Stat label="Unemployed" value={millionsOfPeople(jobs.unemployed)} color="#dc2626" />
+                  <Stat label="Labor force participation" value={`${jobs.participationRate.toFixed(1)}%`} color="#7c3aed" />
+                </div>
+                <p style={note}>The latest monthly figures are preliminary and may be revised.</p>
+              </>
             )}
           </>
         )}
       </div>
 
-      <div style={{ background: '#1a202c', color: 'white', padding: '40px 20px', textAlign: 'center', marginTop: '60px' }}>
-        <p>USFinance.io - Real US Government Financial Data</p>
-        <p style={{ color: '#999', fontSize: '13px' }}>Source: {dataSource}</p>
+      <div style={{ background: '#1a202c', color: 'white', padding: '32px 20px', textAlign: 'center', marginTop: '40px' }}>
+        <p>USFinance.io - US Government Financial Data</p>
+        <p style={{ color: '#a0aec0', fontSize: '13px' }}>Source: {source}. Not affiliated with the U.S. government.</p>
       </div>
     </div>
   );
