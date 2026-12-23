@@ -102,7 +102,12 @@ const FinancialDashboard = () => {
                       {currentSpending.through !== current.through && (
                         <p style={note}>Categories are available through {monthLabel(currentSpending.through, 'long')}.</p>
                       )}
-                      <SpendingBreakdown key={current.year} spending={currentSpending} />
+                      <SpendingBreakdown
+                        key={current.year}
+                        spending={currentSpending}
+                        revenue={current.revenue}
+                        deficit={current.deficit}
+                      />
                     </>
                   ) : <Status loading={spending.loading} />}
                 </div>

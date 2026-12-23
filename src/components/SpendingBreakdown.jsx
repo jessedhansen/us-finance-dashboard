@@ -3,7 +3,9 @@ import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
 import { note } from './shared';
 
 const CATEGORY_COLORS = ['#2563eb', '#dc2626', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#d946ef', '#ca8a04', '#94a3b8'];
-const GROUP_COLORS = ['#2563eb', '#dc2626', '#94a3b8'];
+const GROUP_COLORS = ['#2563eb', '#ea580c', '#94a3b8'];
+const COVERED_COLOR = '#86c79b';
+const STRIPES = 'repeating-linear-gradient(45deg, #dc2626 0 3px, #fecaca 3px 5px)';
 const TOP_CATEGORIES = 8;
 
 const VIEWS = [
@@ -54,7 +56,17 @@ const Row = ({ item, total, color, open, onToggle }) => {
   );
 };
 
-const SpendingBreakdown = ({ spending }) => {
+// Key for the outer ring: how much of the spending was paid for.
+const RingKey = ({ label, value, share, background }) => (
+  <div style={{ display: 'flex', gap: '10px', alignItems: 'center', padding: '4px 0', fontSize: '14px' }}>
+    <span style={{ width: '16px', height: '16px', borderRadius: '3px', flexShrink: 0, background }} />
+    <span style={{ flex: 1 }}>{label}</span>
+    <strong>{billions(value)}</strong>
+    <span style={{ color: '#666', width: '48px', textAlign: 'right' }}>{(share * 100).toFixed(1)}%</span>
+  </div>
+);
+
+const SpendingBreakdown = ({ spending, revenue, deficit }) => {
   const [view, setView] = useState('groups');
   const [open, setOpen] = useState(null);
   const toggle = (name) => setOpen(open === name ? null : name);
@@ -71,6 +83,12 @@ const SpendingBreakdown = ({ spending }) => {
   }
   const colors = view === 'groups' ? GROUP_COLORS : CATEGORY_COLORS;
   const total = sum(slices);
+
+  const overBudget = deficit > 0;
+  const ring = [
+    { name: 'Covered by revenue', value: revenue, fill: COVERED_COLOR },
+    { name: 'Over budget (deficit)', value: deficit, fill: 'url(#over-budget)' },
+  ];
 
   return (
     <>
@@ -95,11 +113,22 @@ const SpendingBreakdown = ({ spending }) => {
         <div style={{ flex: '1 1 260px', minWidth: 0 }}>
           <ResponsiveContainer width="100%" height={320}>
             <PieChart>
+              <defs>
+                <pattern id="over-budget" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                  <rect width="7" height="7" fill="#fecaca" />
+                  <rect width="4" height="7" fill="#dc2626" />
+                </pattern>
+              </defs>
+              {overBudget && (
+                <Pie data={ring} dataKey="value" nameKey="name" innerRadius="84%" outerRadius="97%" isAnimationActive={false}>
+                  {ring.map((part) => <Cell key={part.name} fill={part.fill} />)}
+                </Pie>
+              )}
               <Pie
                 data={slices}
                 dataKey="value"
                 nameKey="name"
-                outerRadius="90%"
+                outerRadius={overBudget ? '79%' : '90%'}
                 isAnimationActive={false}
                 onClick={(_, index) => toggle(slices[index].name)}
                 style={{ cursor: 'pointer', outline: 'none' }}
@@ -111,6 +140,21 @@ const SpendingBreakdown = ({ spending }) => {
               <Tooltip formatter={billions} />
             </PieChart>
           </ResponsiveContainer>
+          {overBudget && (
+            <div style={{ marginTop: '8px' }}>
+              <div style={{ ...note, fontWeight: 700 }}>Outer ring: was it paid for?</div>
+              {ring.map((part, index) => (
+                <RingKey
+                  key={part.name}
+                  label={part.name}
+                  value={part.value}
+                  share={part.value / (revenue + deficit)}
+                  background={index ? STRIPES : COVERED_COLOR}
+                />
+              ))}
+              <div style={note}>The ring covers all spending together. It isn't tied to the slices next to it.</div>
+            </div>
+          )}
         </div>
         <div style={{ flex: '1 1 300px', minWidth: 0 }}>
           <p style={{ ...note, margin: '0 0 6px' }}>Click any item with an arrow to see what's inside.</p>
