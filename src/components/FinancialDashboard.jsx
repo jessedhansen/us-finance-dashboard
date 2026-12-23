@@ -1,11 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
-  PieChart, Pie, Cell, BarChart, Bar, LineChart, Line,
+  BarChart, Bar, LineChart, Line,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from 'recharts';
-
-const COLORS = ['#2563eb', '#dc2626', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#d946ef', '#ca8a04', '#94a3b8'];
-const TOP_CATEGORIES = 8;
+import { card, heading, note, monthLabel, useApi, Status, Stat } from './shared';
+import SpendingBreakdown, { billions } from './SpendingBreakdown';
+import JobRevisions from './JobRevisions';
 
 const TABS = [
   { id: 'overview', label: 'Budget' },
@@ -14,92 +14,7 @@ const TABS = [
   { id: 'jobs', label: 'Jobs' },
 ];
 
-const card = { background: 'white', borderRadius: '12px', padding: '24px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)' };
-const heading = { fontSize: '28px', fontWeight: '700', marginBottom: '20px' };
-const note = { fontSize: '13px', color: '#666', lineHeight: 1.5 };
-
-const billions = (value) =>
-  `${value < 0 ? '-' : ''}$${Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}B`;
 const millionsOfPeople = (value) => `${(value / 1e6).toFixed(1)}M`;
-const monthLabel = (date, month = 'short') =>
-  new Date(`${date.slice(0, 7)}-01T00:00:00Z`).toLocaleDateString('en-US', { month, year: 'numeric', timeZone: 'UTC' });
-
-// Loads one endpoint. Each tab depends only on its own data, so one outage doesn't break the rest.
-const useApi = (path) => {
-  const [state, setState] = useState({ loading: true, result: null, error: null });
-  useEffect(() => {
-    let active = true;
-    fetch(path)
-      .then((response) => response.json())
-      .then((result) => {
-        if (!result.success) throw new Error(result.error);
-        if (active) setState({ loading: false, result, error: null });
-      })
-      .catch((error) => {
-        console.error(`${path}:`, error);
-        if (active) setState({ loading: false, result: null, error });
-      });
-    return () => { active = false; };
-  }, [path]);
-  return state;
-};
-
-const Status = ({ loading }) => (
-  <div style={{ ...card, textAlign: 'center', padding: '40px', color: '#666' }}>
-    {loading ? 'Loading live data...' : 'Live data is unavailable right now. Please try again in a few minutes.'}
-  </div>
-);
-
-const Stat = ({ label, value, color }) => (
-  <div style={{ ...card, borderLeft: `4px solid ${color}` }}>
-    <div style={{ fontSize: '13px', color: '#666', marginBottom: '8px' }}>{label}</div>
-    <div style={{ fontSize: '28px', fontWeight: '700', color }}>{value}</div>
-  </div>
-);
-
-const SpendingChart = ({ categories }) => {
-  // A pie can't show negative amounts, so offsetting receipts are listed separately.
-  const positive = categories.filter((c) => c.value > 0);
-  const negative = categories.filter((c) => c.value < 0);
-  const slices = positive.slice(0, TOP_CATEGORIES);
-  const rest = positive.slice(TOP_CATEGORIES);
-  if (rest.length > 0) {
-    slices.push({ name: 'All other categories', value: rest.reduce((sum, c) => sum + c.value, 0) });
-  }
-  const total = positive.reduce((sum, c) => sum + c.value, 0);
-
-  return (
-    <>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '24px', alignItems: 'center' }}>
-        <div style={{ flex: '1 1 280px', minWidth: 0 }}>
-          <ResponsiveContainer width="100%" height={340}>
-            <PieChart>
-              <Pie data={slices} dataKey="value" nameKey="name" outerRadius="90%" isAnimationActive={false}>
-                {slices.map((slice, index) => <Cell key={slice.name} fill={COLORS[index]} />)}
-              </Pie>
-              <Tooltip formatter={billions} />
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
-        <ul style={{ flex: '1 1 320px', listStyle: 'none', margin: 0, padding: 0, fontSize: '14px' }}>
-          {slices.map((slice, index) => (
-            <li key={slice.name} style={{ display: 'flex', gap: '10px', alignItems: 'center', padding: '7px 0', borderBottom: '1px solid #f0f0f0' }}>
-              <span style={{ width: '12px', height: '12px', borderRadius: '3px', flexShrink: 0, background: COLORS[index] }} />
-              <span style={{ flex: 1 }}>{slice.name}</span>
-              <strong>{billions(slice.value)}</strong>
-              <span style={{ color: '#666', width: '44px', textAlign: 'right' }}>{((slice.value / total) * 100).toFixed(1)}%</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-      {negative.length > 0 && (
-        <p style={{ ...note, marginBottom: 0 }}>
-          Not in the chart, because they reduced spending: {negative.map((c) => `${c.name} (${billions(c.value)})`).join('; ')}.
-        </p>
-      )}
-    </>
-  );
-};
 
 const FinancialDashboard = () => {
   const [currentPage, setCurrentPage] = useState('overview');
@@ -117,9 +32,10 @@ const FinancialDashboard = () => {
   const latestInflation = inflation && [...inflation].reverse().find((p) => p.rate !== null);
   const jobs = economy.result?.jobs;
 
-  const source = currentPage === 'inflation' || currentPage === 'jobs'
-    ? 'U.S. Bureau of Labor Statistics'
-    : 'U.S. Treasury Fiscal Data';
+  const source = {
+    inflation: 'U.S. Bureau of Labor Statistics',
+    jobs: 'U.S. Bureau of Labor Statistics; past versions from FRED, Federal Reserve Bank of St. Louis',
+  }[currentPage] || 'U.S. Treasury Fiscal Data';
 
   return (
     <div style={{ background: '#f8f9fa', minHeight: '100vh', fontFamily: 'sans-serif' }}>
@@ -180,13 +96,13 @@ const FinancialDashboard = () => {
                 </div>
 
                 <div style={card}>
-                  <h3 style={{ marginTop: 0 }}>Spending Distribution by Category ({current.year})</h3>
+                  <h3 style={{ marginTop: 0 }}>Where the Money Goes ({current.year})</h3>
                   {currentSpending ? (
                     <>
                       {currentSpending.through !== current.through && (
                         <p style={note}>Categories are available through {monthLabel(currentSpending.through, 'long')}.</p>
                       )}
-                      <SpendingChart categories={currentSpending.categories} />
+                      <SpendingBreakdown key={current.year} spending={currentSpending} />
                     </>
                   ) : <Status loading={spending.loading} />}
                 </div>
@@ -272,6 +188,7 @@ const FinancialDashboard = () => {
                 <p style={note}>The latest monthly figures are preliminary and may be revised.</p>
               </>
             )}
+            <JobRevisions />
           </>
         )}
       </div>

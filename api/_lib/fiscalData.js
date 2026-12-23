@@ -25,13 +25,15 @@ export const toNumber = (value) => {
   return Number.isFinite(number) ? number : null;
 };
 
-// For totals: fail rather than add up an incomplete set of rows.
+// Fetches every page, so totals are never added up from an incomplete set of rows.
 export async function fetchAllFiscalData(endpoint, params) {
-  const body = await fetchFiscalData(endpoint, { ...params, 'page[size]': 10000 });
-  if (body.meta['total-pages'] > 1) {
-    throw new Error(`Treasury API results were cut off for ${endpoint}`);
-  }
-  return body.data;
+  const getPage = (page) =>
+    fetchFiscalData(endpoint, { ...params, 'page[size]': 10000, 'page[number]': page });
+  const first = await getPage(1);
+  const rest = await Promise.all(
+    Array.from({ length: first.meta['total-pages'] - 1 }, (_, i) => getPage(i + 2))
+  );
+  return [first, ...rest].flatMap((page) => page.data);
 }
 
 // Wraps a loader as an endpoint. Errors are reported, never replaced by made-up data.

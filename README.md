@@ -8,7 +8,8 @@ Live US budget, spending, inflation and jobs dashboard. Hosted on Vercel.
 | Tab | Endpoint | Source |
 | --- | --- | --- |
 | Budget, Trends | `/api/treasury` | Treasury `/v1/accounting/mts/mts_receipts_outlays_deficit_surplus` |
-| Budget pie chart | `/api/spending` | Treasury `/v1/accounting/mts/mts_table_9` |
+| Budget breakdown | `/api/spending` | Treasury `/v1/accounting/mts/mts_table_9_outlays_functions_subfunctions` |
+| Jobs revisions | `/api/job_revisions` | FRED archive of `PAYEMS` (needs `FRED_API_KEY`) |
 | Inflation, Jobs | `/api/economy` | Bureau of Labor Statistics |
 
 Ready for new features: `balance_sheets`, `debt_outstanding`, `interest_expense`,
@@ -16,5 +17,11 @@ Ready for new features: `balance_sheets`, `debt_outstanding`, `interest_expense`
 
 `npm start` runs the page locally using the deployed endpoints. Pushing to `main` deploys.
 
-Optional: set `BLS_API_KEY` in Vercel (Settings > Environment Variables) for a higher
-BLS request limit. Never commit keys or put them in `REACT_APP_` variables.
+## API keys
+
+Set these in Vercel (Settings > Environment Variables), then redeploy:
+
+- `FRED_API_KEY` (required for job revisions)
+- `BLS_API_KEY` (optional, for a higher request limit)
+
+Never commit keys or put them in `REACT_APP_` variables, which are public.
